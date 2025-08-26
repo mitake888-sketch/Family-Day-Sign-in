@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>地理位置簽到</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen p-4">
+
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl p-6 md:p-8">
+        <h1 class="text-3xl font-bold text-gray-800 text-center mb-6">地理位置簽到功能</h1>
+        <div class="flex flex-col md:flex-row gap-6">
+            <!-- 左側：簽到表單 -->
+            <div class="flex-1">
+                <form id="checkinForm" class="space-y-4">
+                    <!-- 姓名輸入 -->
+                    <div>
+                        <label for="nameInput" class="block text-sm font-medium text-gray-700">姓名</label>
+                        <input type="text" id="nameInput" placeholder="請輸入您的姓名" required class="mt-1 block w-full px-4 py-2 bg-gray-50 border border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 transition-colors">
+                    </div>
+                    <!-- 簽到按鈕 -->
+                    <button type="submit" id="submitBtn" class="w-full bg-green-500 text-white font-semibold py-3 px-4 rounded-lg shadow-lg hover:bg-green-600 transition-colors duration-200">
+                        簽到
+                    </button>
+                    <div id="messageBox" class="text-center mt-4 hidden"></div>
+                </form>
+            </div>
+            
+            <!-- 右側：簽到記錄 -->
+            <div class="flex-1 md:border-l-2 md:pl-6 border-gray-200">
+                <h2 class="text-2xl font-bold text-gray-800 mb-4">簽到記錄</h2>
+                <div id="checkinsList" class="space-y-4 max-h-96 overflow-y-auto pr-2">
+                    <!-- 簽到記錄將在此處動態載入 -->
+                    <p class="text-center text-gray-500 italic">載入中...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase 腳本 -->
+    <script type="module">
+        // 匯入必要的 Firebase 模組
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection, query, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // 檢查並使用環境提供的 Firebase 配置和 ID
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const authToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // 初始化 Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        let user = null;
+
+        // UI 元素
+        const checkinForm = document.getElementById('checkinForm');
+        const nameInput = document.getElementById('nameInput');
+        const submitBtn = document.getElementById('submitBtn');
+        const messageBox = document.getElementById('messageBox');
+        const checkinsList = document.getElementById('checkinsList');
+
+        // 顯示訊息函式
+        const showMessage = (text, type = 'info') => {
+            messageBox.textContent = text;
+            messageBox.className = 'text-center mt-4 rounded-lg p-2 ' + (type === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700');
+            messageBox.style.display = 'block';
+        };
+
+        // 監聽簽到表單提交
+        checkinForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const name = nameInput.value.trim();
+
+            if (!name) {
+                showMessage('請輸入您的姓名！', 'error');
+                return;
+            }
+
+            submitBtn.disabled = true;
+            showMessage('正在取得您的位置...', 'info');
+
+            // 取得地理位置資訊
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(
+                    async (position) => {
+                        const { latitude, longitude } = position.coords;
+                        
+                        try {
+                            // 將簽到記錄與位置資訊儲存到 Firestore
+                            const checkinDocRef = doc(collection(db, `artifacts/${appId}/public/data/checkins`));
+                            await setDoc(checkinDocRef, {
+                                name: name,
+                                timestamp: serverTimestamp(),
+                                userId: user.uid,
+                                latitude: latitude,
+                                longitude: longitude
+                            });
+                            
+                            showMessage('簽到成功！您的位置已記錄。', 'success');
+                            nameInput.value = '';
+                        } catch (error) {
+                            console.error("簽到失敗:", error);
+                            showMessage('簽到失敗，請重試。', 'error');
+                        } finally {
+                            submitBtn.disabled = false;
+                        }
+                    },
+                    (error) => {
+                        console.error("取得位置失敗:", error);
+                        if (error.code === error.PERMISSION_DENIED) {
+                            showMessage('簽到失敗：您拒絕了位置權限。', 'error');
+                        } else {
+                            showMessage('簽到失敗：無法取得您的位置。', 'error');
+                        }
+                        submitBtn.disabled = false;
+                    }
+                );
+            } else {
+                showMessage('您的瀏覽器不支援地理位置功能。', 'error');
+                submitBtn.disabled = false;
+            }
+        });
+
+        // 監聽 Firestore 資料即時更新
+        const renderCheckins = () => {
+            const checkinsRef = collection(db, `artifacts/${appId}/public/data/checkins`);
+            const q = query(checkinsRef); // 這裡沒有使用 orderBy，以避免索引問題
+            
+            onSnapshot(q, (snapshot) => {
+                checkinsList.innerHTML = ''; // 清空列表
+                
+                const docs = snapshot.docs;
+                // 在客戶端排序，以避免 Firestore 索引問題
+                docs.sort((a, b) => (b.data().timestamp?.seconds || 0) - (a.data().timestamp?.seconds || 0));
+
+                if (docs.length === 0) {
+                    checkinsList.innerHTML = `<p class="text-center text-gray-500 italic">尚無簽到記錄。</p>`;
+                    return;
+                }
+
+                docs.forEach((doc) => {
+                    const checkin = doc.data();
+                    const date = checkin.timestamp ? checkin.timestamp.toDate().toLocaleString('zh-TW') : '無時間';
+                    const location = checkin.latitude && checkin.longitude ? `緯度: ${checkin.latitude.toFixed(4)}, 經度: ${checkin.longitude.toFixed(4)}` : '未記錄位置';
+                    
+                    const checkinItem = `
+                        <div class="bg-gray-50 rounded-lg p-4 shadow-sm">
+                            <p class="text-gray-800 font-semibold">${checkin.name}</p>
+                            <p class="text-gray-500 text-sm">${date}</p>
+                            <p class="text-gray-500 text-xs mt-1">地點: ${location}</p>
+                        </div>
+                    `;
+                    checkinsList.innerHTML += checkinItem;
+                });
+            });
+        };
+
+        // 處理 Firebase 驗證
+        const setupAuthAndFirestore = async () => {
+            try {
+                if (authToken) {
+                    await signInWithCustomToken(auth, authToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                user = auth.currentUser;
+                renderCheckins();
+            } catch (error) {
+                console.error("Firebase 驗證失敗:", error);
+                checkinsList.innerHTML = `<p class="text-center text-red-500 italic">驗證失敗，無法載入記錄。</p>`;
+            }
+        };
+
+        // 頁面載入時執行
+        setupAuthAndFirestore();
+    </script>
+
+</body>
+</html>
